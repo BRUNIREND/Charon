@@ -85,13 +85,19 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="box" Width="21" Height="21" CornerRadius="6" BorderThickness="1.5"
-                                BorderBrush="{StaticResource LineBrush}" Background="Transparent">
-                            <Path x:Name="mark" Data="M4.5,10.5 L8.5,14.5 L16,6" Stroke="{StaticResource GoldDarkBrush}"
-                                  StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round" Visibility="Collapsed"/>
-                        </Border>
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="box" Width="21" Height="21" CornerRadius="6" BorderThickness="1.5"
+                                    BorderBrush="{StaticResource LineBrush}" Background="Transparent" VerticalAlignment="Center">
+                                <Path x:Name="mark" Data="M4.5,10.5 L8.5,14.5 L16,6" Stroke="{StaticResource GoldDarkBrush}"
+                                      StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter x:Name="content" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="HasContent" Value="False">
+                                <Setter TargetName="content" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource GoldBrush}"/>
                             </Trigger>

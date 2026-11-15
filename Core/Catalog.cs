@@ -6,6 +6,7 @@ namespace Charon.Core;
 /// <summary>Finds what can be ferried away. Read-only: nothing here deletes.</summary>
 public static class Catalog
 {
+    public const string FromMap = "С КАРТЫ ДИСКА";
     public const string Sys = "СИСТЕМА";
     public const string Gpu = "ВИДЕОКАРТА";
     public const string Dev = "РАЗРАБОТКА";
@@ -13,7 +14,7 @@ public static class Catalog
     public const string Projects = "ПРОЕКТЫ: node_modules, build, bin/obj";
     public const string Apps = "БРАУЗЕРЫ И ПРИЛОЖЕНИЯ";
 
-    static readonly string[] Order = { Sys, Gpu, Dev, Android, Projects, Apps };
+    static readonly string[] Order = { FromMap, Sys, Gpu, Dev, Android, Projects, Apps };
     public static int GroupOrder(string g) { int i = Array.IndexOf(Order, g); return i < 0 ? 99 : i; }
 
     static string L => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -193,6 +194,19 @@ public static class Catalog
         });
 
         return list;
+    }
+
+    /// <summary>Something the user handed to Charon from the disk map.</summary>
+    public static CleanTarget Manual(string path)
+    {
+        bool dir = Directory.Exists(path);
+        return new CleanTarget
+        {
+            Group = FromMap, Risk = Risk.Review, KeepRoot = false, DefaultChecked = true,
+            Title = (dir ? "📁  " : "") + Path.GetFileName(path.TrimEnd('\\')),
+            Description = path,
+            Paths = { path },
+        };
     }
 
     // ===================================================================

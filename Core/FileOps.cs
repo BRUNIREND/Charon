@@ -53,10 +53,59 @@ public static class FileOps
         catch { return false; }
     }
 
-    static bool IsReparse(string p)
+    public static bool IsReparse(string p)
     {
         try { return (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0; }
         catch { return true; } // unknown => treat as unsafe
+    }
+
+    /// <summary>
+    /// Extra-strict check for things the user picks by hand on the disk map.
+    /// Never lets anything go from Windows, Program Files, system files at the drive root, or the meadows themselves.
+    /// </summary>
+    public static bool CanSendManually(string path, out string reason)
+    {
+        reason = "";
+        string full;
+        try { full = Norm(path); }
+        catch { reason = "странный путь"; return false; }
+
+        if (!Guard(full)) { reason = "стандартная папка Windows"; return false; }
+
+        var root = Path.GetPathRoot(full) ?? "";
+        var name = Path.GetFileName(full);
+        string Sp(Environment.SpecialFolder f) { try { return Norm(Environment.GetFolderPath(f)); } catch { return ""; } }
+
+        var forbidden = new (string dir, string why)[]
+        {
+            (Sp(Environment.SpecialFolder.Windows), "это Windows"),
+            (Sp(Environment.SpecialFolder.ProgramFiles), "программы удаляй через «Приложения»"),
+            (Sp(Environment.SpecialFolder.ProgramFilesX86), "программы удаляй через «Приложения»"),
+            (Norm(Path.Combine(Sp(Environment.SpecialFolder.CommonApplicationData), "Microsoft")), "системные данные Windows"),
+            (Norm(Asphodel.Root), "это и есть Асфоделевы луга"),
+            (Norm(Path.Combine(root, "System Volume Information")), "служебная папка тома"),
+            (Norm(Path.Combine(root, "Recovery")), "раздел восстановления"),
+            (Norm(Path.Combine(root, "$Recycle.Bin")), "корзину очищай пунктом «Корзина»"),
+            (Norm(Path.Combine(root, "Boot")), "загрузчик Windows"),
+        };
+        foreach (var (dir, why) in forbidden)
+        {
+            if (dir.Length <= 3) continue;
+            if (full.Equals(dir, StringComparison.OrdinalIgnoreCase) ||
+                full.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                reason = why;
+                return false;
+            }
+        }
+
+        bool atRoot = string.Equals(Path.GetDirectoryName(full)?.TrimEnd('\\') + "\\", root, StringComparison.OrdinalIgnoreCase);
+        if (atRoot && (name.StartsWith('$') || name.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)))
+        {
+            reason = "системный файл в корне диска";
+            return false;
+        }
+        return true;
     }
 
     static bool Old(FileInfo fi, TimeSpan minAge) =>

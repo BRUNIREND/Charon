@@ -185,6 +185,9 @@
                                  Content="⛵  Переправа" Checked="Nav_Checked"/>
                     <RadioButton x:Name="NavMap" Style="{StaticResource Seg}" GroupName="nav"
                                  Content="🗺  Карта диска" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavMeadow" Style="{StaticResource Seg}" GroupName="nav"
+                                 Content="🌾  Луга" Checked="Nav_Checked"
+                                 ToolTip="Асфоделевы луга: 7 дней здесь лежит то, что можно вернуть"/>
                 </StackPanel>
             </Border>
 
@@ -194,6 +197,7 @@
         </Grid>
 
         <local:MapView x:Name="MapPage" Grid.Row="1" Visibility="Collapsed"/>
+        <local:AsphodelView x:Name="AsphodelPage" Grid.Row="1" Visibility="Collapsed"/>
 
         <Grid x:Name="CleanPage" Grid.Row="1">
         <Grid.RowDefinitions>
@@ -284,6 +288,10 @@
                                  Visibility="Hidden" Foreground="{StaticResource GoldBrush}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="LetheBox" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="{StaticResource MutedBrush}"
+                              ToolTip="Пункты «проверь» не задерживаются на Асфоделевых лугах, а удаляются навсегда">
+                        <TextBlock Text="Сразу в Лету"/>
+                    </CheckBox>
                     <Button x:Name="SafeButton" Style="{StaticResource GhostBtn}" Content="Только безопасное" Click="SelectSafe_Click"/>
                     <Button x:Name="NoneButton" Style="{StaticResource GhostBtn}" Content="Снять всё" Click="SelectNone_Click" Margin="0,0,10,0"/>
                     <Button x:Name="ScanButton" Style="{StaticResource Btn}" Content="↻  Пересканировать" Click="Rescan_Click" Margin="0,0,10,0"/>

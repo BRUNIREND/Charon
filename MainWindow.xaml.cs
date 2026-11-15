@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     readonly ObservableCollection<CleanTarget> _items = new();
     readonly bool _admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
     bool _busy;
+    readonly List<string> _manual = new();
     readonly PhraseTicker _phrases;
     readonly Storyboard _coin;
     readonly DispatcherTimer _coinCalm = new() { Interval = TimeSpan.FromSeconds(1.6) };
@@ -40,9 +41,15 @@ public partial class MainWindow : Window
         if (_admin) Title += " (администратор)";
 
         SourceInitialized += (_, _) => DarkTitleBar();
+        //@@SENDTOFERRY@@
+        AsphodelPage.Changed += () =>
+            NavMeadow.Content = AsphodelPage.TotalBytes > 0 ? $"🌾  Луга · {Format.Size(AsphodelPage.TotalBytes)}" : "🌾  Луга";
+
         Loaded += async (_, _) =>
         {
             UpdateDisk();
+            await Task.Run(Asphodel.PurgeExpired); // what waited 7 days goes to Lethe
+            await AsphodelPage.ReloadAsync();
             await ScanAsync();
         };
     }
@@ -62,6 +69,8 @@ public partial class MainWindow : Window
         try
         {
             var targets = await Task.Run(() => Catalog.Build(_admin));
+            _manual.RemoveAll(p => !Directory.Exists(p) && !File.Exists(p));
+            targets.InsertRange(0, _manual.Select(Catalog.Manual));
 
             WorkBar.IsIndeterminate = false;
             WorkBar.Maximum = Math.Max(1, targets.Count);
@@ -133,14 +142,26 @@ public partial class MainWindow : Window
         var selected = _items.Where(i => i.IsChecked && i.CanClean).ToList();
         if (selected.Count == 0 || _busy) return;
 
+        bool lethe = LetheBox.IsChecked == true;
+        bool ToMeadow(CleanTarget t) => !lethe && t.Risk == Risk.Review && !t.KeepRoot && !t.IsRecycleBin;
+
         long sum = selected.Sum(i => i.Bytes);
-        var msg = $"Удалить безвозвратно {Format.Size(sum)}?\n\nКорзина не используется — это билет в один конец.";
-        var review = selected.Where(i => i.Risk == Risk.Review).Select(i => "•  " + i.Title).ToList();
-        if (review.Count > 0)
+        var meadow = selected.Where(ToMeadow).ToList();
+        var direct = selected.Where(t => !ToMeadow(t)).ToList();
+        string msg;
+        if (meadow.Count == 0)
+            msg = $"Удалить безвозвратно {Format.Size(sum)}?\n\nЭто билет в один конец — прямо в Лету.";
+        else
         {
-            msg += "\n\nСреди выбранного есть пункты «проверь»:\n" + string.Join("\n", review.Take(14));
-            if (review.Count > 14) msg += $"\n…и ещё {review.Count - 14}";
+            msg = $"Переправить {Format.Size(sum)}?\n\n";
+            if (direct.Count > 0) msg += $"🌊  В Лету (навсегда): {Format.Size(direct.Sum(t => t.Bytes))} — кэши и прочее, что пересоздаётся само.\n\n";
+            msg += $"🌾  На Асфоделевы луга (7 дней, можно вернуть): {Format.Size(meadow.Sum(t => t.Bytes))}:\n"
+                 + string.Join("\n", meadow.Take(12).Select(t => "•  " + t.Title));
+            if (meadow.Count > 12) msg += $"\n…и ещё {meadow.Count - 12}";
+            msg += "\n\nМесто от лугов освободится, когда они уплывут в Лету.";
         }
+        if (lethe && selected.Any(t => t.Risk == Risk.Review))
+            msg += "\n\n⚠  Включено «Сразу в Лету»: пункты «проверь» тоже удалятся навсегда.";
         if (MessageBox.Show(this, msg, "Переправа через Стикс", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
@@ -154,14 +175,28 @@ public partial class MainWindow : Window
         WorkBar.Maximum = selected.Count;
         WorkBar.Value = 0;
 
+        AsphodelBatch? batch = null;
+        long buried = 0;
+        int stuck = 0;
         int i = 0;
         foreach (var t in selected)
         {
             StatusText.Text = $"Переправляю: {t.Title}";
+            bool toMeadow = ToMeadow(t);
             await Task.Run(() =>
             {
-                if (t.IsRecycleBin) FileOps.EmptyRecycleBin();
-                else foreach (var p in t.Paths) FileOps.Delete(p, t.MinAge, t.KeepRoot, CancellationToken.None);
+                if (t.IsRecycleBin) { FileOps.EmptyRecycleBin(); return; }
+                foreach (var p in t.Paths)
+                {
+                    if (toMeadow && Asphodel.SameVolume(p))
+                    {
+                        batch ??= Asphodel.BeginBatch($"Переправа {DateTime.Now:dd.MM HH:mm}");
+                        long r = Asphodel.Bury(batch, p);
+                        if (r > 0) buried += r;
+                        else if (r < 0) stuck++;
+                    }
+                    else FileOps.Delete(p, t.MinAge, t.KeepRoot, CancellationToken.None);
+                }
             });
             WorkBar.Value = ++i;
             Ferry.Cargo = selected.Count - i;
@@ -174,13 +209,37 @@ public partial class MainWindow : Window
         long freed = Math.Max(0, FreeBytes() - before);
         SetBusy(false);
         Ferry.Mode = FerryMode.Idle;
-        var summary = $"Переправа завершена. Харон увёз {Format.Size(freed)}.";
+        var summary = buried > 0
+            ? $"Харон увёз {Format.Size(freed)} в Лету, ещё {Format.Size(buried)} ждут на Асфоделевых лугах."
+            : $"Переправа завершена. Харон увёз {Format.Size(freed)}.";
         _phrases.Stop(summary);
         UpdateDisk();
-        MessageBox.Show(this,
-            $"Переправлено: {Format.Size(freed)}.\n\nФайлы, занятые открытыми программами, остались на берегу — закрой программу и запусти ещё раз.",
-            "Charon", MessageBoxButton.OK, MessageBoxImage.Information);
+        await AsphodelPage.ReloadAsync();
+
+        var report = $"Освобождено: {Format.Size(freed)}.";
+        if (buried > 0) report += $"\nНа Асфоделевых лугах: {Format.Size(buried)} — вкладка «Луга», 7 дней можно вернуть.";
+        if (stuck > 0) report += $"\n\nНе удалось увезти на луга: {stuck} (заняты программой) — они остались на месте.";
+        report += "\n\nФайлы, занятые открытыми программами, остаются на берегу — закрой программу и запусти ещё раз.";
+        MessageBox.Show(this, report, "Charon", MessageBoxButton.OK, MessageBoxImage.Information);
         await ScanAsync(summary);
+    }
+
+    /// <summary>The disk map hands something to Charon.</summary>
+    void AddManual(DNode node)
+    {
+        var path = node.FullPath;
+        if (_manual.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
+        _manual.Add(path);
+        if (_busy) return; // will be picked up by the next scan
+
+        var t = Catalog.Manual(path);
+        t.Bytes = node.Size;
+        t.IsChecked = true;
+        t.CheckedChanged += (_, _) => UpdateSelected();
+        _items.Insert(0, t);
+        EmptyText.Visibility = Visibility.Collapsed;
+        UpdateSelected();
+        _phrases.Show($"Харон принял груз: {Path.GetFileName(path.TrimEnd('\\'))}");
     }
 
     // ---------------- UI helpers ----------------
@@ -236,12 +295,13 @@ public partial class MainWindow : Window
         if (!_busy) _phrases.Show(Flavor.Pick(Flavor.Coin));
     }
 
-    void Nav_Checked(object sender, RoutedEventArgs e)
+    async void Nav_Checked(object sender, RoutedEventArgs e)
     {
-        if (CleanPage == null || MapPage == null) return; // fires during InitializeComponent
-        bool map = ReferenceEquals(sender, NavMap);
-        CleanPage.Visibility = map ? Visibility.Collapsed : Visibility.Visible;
-        MapPage.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
+        if (CleanPage == null || MapPage == null || AsphodelPage == null) return; // fires during InitializeComponent
+        CleanPage.Visibility = ReferenceEquals(sender, NavClean) ? Visibility.Visible : Visibility.Collapsed;
+        MapPage.Visibility = ReferenceEquals(sender, NavMap) ? Visibility.Visible : Visibility.Collapsed;
+        AsphodelPage.Visibility = ReferenceEquals(sender, NavMeadow) ? Visibility.Visible : Visibility.Collapsed;
+        if (ReferenceEquals(sender, NavMeadow)) await AsphodelPage.ReloadAsync();
     }
 
     void SelectSafe_Click(object sender, RoutedEventArgs e)
