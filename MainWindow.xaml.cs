@@ -41,7 +41,7 @@ public partial class MainWindow : Window
         if (_admin) Title += " (администратор)";
 
         SourceInitialized += (_, _) => DarkTitleBar();
-        //@@SENDTOFERRY@@
+        MapPage.SendToFerry += AddManual;
         AsphodelPage.Changed += () =>
             NavMeadow.Content = AsphodelPage.TotalBytes > 0 ? $"🌾  Луга · {Format.Size(AsphodelPage.TotalBytes)}" : "🌾  Луга";
 

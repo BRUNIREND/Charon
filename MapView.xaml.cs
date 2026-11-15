@@ -14,7 +14,12 @@ namespace Charon;
 public partial class MapView : UserControl
 {
     public sealed record DriveRow(string Root, string Label, string Free);
-    public sealed record ChildRow(DNode Node, string Display, string SizeText, double Percent, string PercentText, Brush Swatch);
+    public sealed record ChildRow(DNode Node, string Display, string SizeText, double Percent, string PercentText, Brush Swatch,
+        string DeltaText, Brush? DeltaBrush);
+    public sealed record DiffRow(string Path, string Name, string DeltaText, Brush DeltaBrush, string NowText);
+
+    /// <summary>The user handed a file or folder to Charon from the map.</summary>
+    public event Action<DNode>? SendToFerry;
     public sealed record ExtRow(string Ext, string SizeText, string CountText, Brush Swatch);
 
     static readonly Color[] Palette =
@@ -29,12 +34,15 @@ public partial class MapView : UserControl
 
     static readonly Brush OtherBrush = Frozen(C(0x55, 0x48, 0x5E));
     static readonly Brush AggBrush = Frozen(C(0x3A, 0x2C, 0x40));
+    static readonly Brush GrowBrush = Frozen(C(0xFF, 0x8A, 0x4C));
+    static readonly Brush ShrinkBrush = Frozen(C(0x7B, 0xD8, 0x8F));
     static readonly Brush DirSwatch = Frozen(C(0xE8, 0xB6, 0x5C));
 
     readonly Dictionary<string, Brush> _extBrushes = new();
     readonly StrongBox<long> _counter = new();
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     ScanResult? _res;
+    Snapshot? _baseline;
     DNode? _current;
     bool _busy, _fromMap;
     readonly PhraseTicker _phrases;
@@ -114,12 +122,22 @@ public partial class MapView : UserControl
                 }
                 return FsScanner.Scan(d.Root, _counter, CancellationToken.None);
             });
+            var (baseline, changes) = await Task.Run(() =>
+            {
+                var b = Snapshots.LoadBaseline(d.Root);
+                var ch = b != null ? Snapshots.Diff(b, Snapshots.Flatten(res.Root)) : null;
+                Snapshots.Save(res);
+                return (b, ch);
+            });
             _res = res;
+            _baseline = baseline;
+            FillDiff(changes);
             BuildPalette(res);
             Navigate(res.Root);
             ScanOverlay.Visibility = Visibility.Collapsed;
             _phrases.Stop("");
-            ScanStatus.Text = $"{res.TotalFiles:N0} файлов за {res.Elapsed.TotalSeconds:0.0} с";
+            ScanStatus.Text = $"{res.TotalFiles:N0} файлов за {res.Elapsed.TotalSeconds:0.0} с"
+                + (baseline != null ? $" · сравнение с {baseline.TakenUtc.ToLocalTime():dd.MM HH:mm}" : "");
             ModeText.Text = res.Mode == "MFT"
                 ? "⚡ Прочитано напрямую из MFT"
                 : fallback != null ? $"Обычный режим (MFT не вышло: {fallback})" : "Обычный режим · запусти от админа для MFT ⚡";
@@ -169,7 +187,8 @@ public partial class MapView : UserControl
         {
             double pct = c.Size * 100.0 / total;
             string icon = c.IsDir ? "📁  " : c.IsAggregate ? "⋯  " : "";
-            return new ChildRow(c, icon + c.Name, Format.Size(c.Size), pct, $"{pct:0.0}%", c.IsDir ? DirSwatch : ColorOf(c));
+            var (dText, dBrush) = DeltaOf(c);
+            return new ChildRow(c, icon + c.Name, Format.Size(c.Size), pct, $"{pct:0.0}%", c.IsDir ? DirSwatch : ColorOf(c), dText, dBrush);
         }).ToList();
 
         Crumbs.Children.Clear();
@@ -198,6 +217,76 @@ public partial class MapView : UserControl
         HoverText.Text = Describe(n);
     }
 
+    (string text, Brush? brush) DeltaOf(DNode c)
+    {
+        if (_baseline == null || !c.IsDir) return ("", null);
+        int depth = 0;
+        for (var x = c; x.Parent != null; x = x.Parent) depth++;
+        if (depth > 6) return ("", null);
+        long before = _baseline.Sizes.TryGetValue(c.FullPath, out var b) ? b : 0;
+        long delta = c.Size - before;
+        if (Math.Abs(delta) < (20L << 20)) return ("", null);
+        return delta > 0 ? ($"▲ {Format.Size(delta)}  ", GrowBrush) : ($"▼ {Format.Size(-delta)}  ", ShrinkBrush);
+    }
+
+    void FillDiff(List<Change>? changes)
+    {
+        if (changes == null)
+        {
+            DiffList.ItemsSource = null;
+            DiffEmpty.Text = "Это первый снимок диска. Отсканируй его ещё раз позже — и Харон покажет, что выросло.";
+        }
+        else
+        {
+            DiffList.ItemsSource = changes.Select(ch => new DiffRow(
+                ch.Path,
+                System.IO.Path.GetFileName(ch.Path.TrimEnd('\\')) is { Length: > 0 } nm ? nm : ch.Path,
+                ch.Delta > 0 ? $"▲ {Format.Size(ch.Delta)}" : $"▼ {Format.Size(-ch.Delta)}",
+                ch.Delta > 0 ? GrowBrush : ShrinkBrush,
+                $"сейчас {Format.Size(ch.Now)}")).ToList();
+            DiffEmpty.Text = "С прошлого снимка ничего заметно не изменилось. Стикс спокоен.";
+        }
+        UpdateLowerTab();
+    }
+
+    void LowerTab_Checked(object sender, RoutedEventArgs e) => UpdateLowerTab();
+
+    void UpdateLowerTab()
+    {
+        if (ExtList == null || DiffList == null || DiffEmpty == null || TabDiff == null) return;
+        bool diff = TabDiff.IsChecked == true;
+        bool hasRows = DiffList.Items.Count > 0;
+        ExtList.Visibility = diff ? Visibility.Collapsed : Visibility.Visible;
+        DiffList.Visibility = diff && hasRows ? Visibility.Visible : Visibility.Collapsed;
+        DiffEmpty.Visibility = diff && !hasRows ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void DiffList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DiffList.SelectedItem is not DiffRow r || FindNode(r.Path) is not { } node) return;
+        Navigate(node.IsDir ? node : node.Parent ?? node);
+    }
+
+    DNode? FindNode(string path)
+    {
+        if (_res == null) return null;
+        var root = _res.Root;
+        if (!path.StartsWith(root.Name, StringComparison.OrdinalIgnoreCase)) return null;
+        var node = root;
+        foreach (var part in path[root.Name.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = node.Children?.FirstOrDefault(c => c.IsDir && c.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
+            if (next == null) return node == root ? null : node;
+            node = next;
+        }
+        return node;
+    }
+
+    void ChildList_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is ChildRow r) ShowMenu(r.Node);
+    }
+
     static string Describe(DNode n)
     {
         var extra = n.IsDir ? $" · {n.Files:N0} файлов"
@@ -216,6 +305,23 @@ public partial class MapView : UserControl
     void ShowMenu(DNode n)
     {
         var cm = new ContextMenu();
+        if (!n.IsAggregate && n.Parent != null)
+        {
+            bool ok = FileOps.CanSendManually(n.FullPath, out var why);
+            var send = new MenuItem
+            {
+                Header = ok ? $"⛵  Отдать Харону ({Format.Size(n.Size)})" : $"⛵  Отдать Харону — нельзя: {why}",
+                IsEnabled = ok,
+                FontWeight = FontWeights.SemiBold,
+            };
+            send.Click += (_, _) =>
+            {
+                SendToFerry?.Invoke(n);
+                HoverText.Text = $"Харон принял груз: {n.Name}. Он ждёт во вкладке «Переправа», уплывёт на луга.";
+            };
+            cm.Items.Add(send);
+            cm.Items.Add(new Separator());
+        }
         var open = new MenuItem { Header = "Открыть в проводнике" };
         open.Click += (_, _) => OpenInExplorer(n);
         cm.Items.Add(open);

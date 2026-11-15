@@ -69,12 +69,12 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="200"/>
+                        <RowDefinition Height="240"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Text="СОДЕРЖИМОЕ" Foreground="{StaticResource GoldBrush}" FontSize="11.5" FontWeight="Bold" Margin="10,0,0,6"/>
                     <ListBox x:Name="ChildList" Grid.Row="1" Style="{StaticResource DarkList}" ItemContainerStyle="{StaticResource DarkItem}"
-                             MouseDoubleClick="ChildList_DoubleClick" SelectionChanged="ChildList_SelectionChanged">
+                             MouseDoubleClick="ChildList_DoubleClick" SelectionChanged="ChildList_SelectionChanged" MouseRightButtonUp="ChildList_RightClick">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid Margin="8,6">
@@ -91,15 +91,24 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Margin="12,0,0,0">
                                         <TextBlock Text="{Binding SizeText}" FontWeight="Bold" HorizontalAlignment="Right"/>
-                                        <TextBlock Text="{Binding PercentText}" FontSize="11" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                                        <TextBlock FontSize="11" HorizontalAlignment="Right">
+                                            <Run Text="{Binding DeltaText, Mode=OneWay}" Foreground="{Binding DeltaBrush, Mode=OneWay}" FontWeight="SemiBold"/>
+                                            <Run Text="{Binding PercentText, Mode=OneWay}" Foreground="{StaticResource MutedBrush}"/>
+                                        </TextBlock>
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <TextBlock Grid.Row="2" Text="ТИПЫ ФАЙЛОВ" Foreground="{StaticResource GoldBrush}" FontSize="11.5" FontWeight="Bold" Margin="10,12,0,6"/>
-                    <ListBox x:Name="ExtList" Grid.Row="3" Style="{StaticResource DarkList}" ItemContainerStyle="{StaticResource DarkItem}">
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="4,10,0,6">
+                        <RadioButton x:Name="TabExt" Style="{StaticResource Seg}" GroupName="lower" IsChecked="True"
+                                     Content="Типы файлов" FontSize="12" Checked="LowerTab_Checked"/>
+                        <RadioButton x:Name="TabDiff" Style="{StaticResource Seg}" GroupName="lower"
+                                     Content="Что изменилось" FontSize="12" Checked="LowerTab_Checked"/>
+                    </StackPanel>
+                    <Grid Grid.Row="3">
+                    <ListBox x:Name="ExtList" Style="{StaticResource DarkList}" ItemContainerStyle="{StaticResource DarkItem}">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid Margin="8,4">
@@ -118,6 +127,31 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                    <ListBox x:Name="DiffList" Style="{StaticResource DarkList}" ItemContainerStyle="{StaticResource DarkItem}"
+                             Visibility="Collapsed" SelectionChanged="DiffList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="8,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                        <TextBlock Text="{Binding DeltaText}" Foreground="{Binding DeltaBrush}" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="{Binding NowText}" FontSize="11" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="DiffEmpty" Visibility="Collapsed" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                               Margin="12,6" Text="Это первый снимок диска. Отсканируй его ещё раз позже — и Харон покажет, что выросло."/>
+                    </Grid>
                 </Grid>
             </Border>
 
