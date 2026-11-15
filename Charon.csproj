@@ -9,7 +9,7 @@
     <AssemblyName>Charon</AssemblyName>
     <RootNamespace>Charon</RootNamespace>
     <Product>Charon</Product>
-    <Version>0.2.0</Version>
+    <Version>0.4.0</Version>
     <ApplicationIcon>charon.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
