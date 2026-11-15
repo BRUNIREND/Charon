@@ -1,0 +1,296 @@
+<Window x:Class="Charon.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Charon"
+        Title="Charon — переправа мусора через Стикс"
+        Icon="charon.ico"
+        Width="1180" Height="840" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource TartarusBg}"
+        Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI" FontSize="13"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+
+    <Window.Resources>
+        <Storyboard x:Key="CoinLife" RepeatBehavior="Forever">
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="CoinScale" Storyboard.TargetProperty="ScaleX" Duration="0:0:6">
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="1"/>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:3.8" Value="1"/>
+                <EasingDoubleKeyFrame KeyTime="0:0:4.05" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseIn"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:4.3" Value="-1"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:4.55" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseIn"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:4.8" Value="1"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:6" Value="1"/>
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ShineMove" Storyboard.TargetProperty="X" Duration="0:0:6">
+                <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="-60"/>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:1.6" Value="-60"/>
+                <EasingDoubleKeyFrame KeyTime="0:0:2.3" Value="60"><EasingDoubleKeyFrame.EasingFunction><QuadraticEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <DiscreteDoubleKeyFrame KeyTime="0:0:6" Value="60"/>
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="CoinGlow" Storyboard.TargetProperty="BlurRadius" Duration="0:0:6">
+                <EasingDoubleKeyFrame KeyTime="0:0:0" Value="10"/>
+                <EasingDoubleKeyFrame KeyTime="0:0:3" Value="24"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:6" Value="10"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+            </DoubleAnimationUsingKeyFrames>
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="CoinFloat" Storyboard.TargetProperty="Y" Duration="0:0:6">
+                <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                <EasingDoubleKeyFrame KeyTime="0:0:1.5" Value="-2"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:3" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:4.5" Value="-2"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                <EasingDoubleKeyFrame KeyTime="0:0:6" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+            </DoubleAnimationUsingKeyFrames>
+        </Storyboard>
+        <DataTemplate x:Key="RowTemplate">
+            <Border Style="{StaticResource RowCard}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="104"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanClean, Mode=OneWay}"
+                              VerticalAlignment="Center"/>
+
+                    <StackPanel Grid.Column="1" Margin="14,0,14,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Description}" Foreground="{StaticResource MutedBrush}" FontSize="12.5"
+                                   TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Hint}" Foreground="{StaticResource GoldBrush}" FontSize="12.5"
+                                   TextWrapping="Wrap" Margin="0,5,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Hint}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <Border Grid.Column="2" CornerRadius="9" Padding="9,3" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{StaticResource InfoSoft}"/>
+                                <Setter Property="TextElement.Foreground" Value="{StaticResource InfoBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding RiskKey}" Value="Safe">
+                                        <Setter Property="Background" Value="{StaticResource SafeSoft}"/>
+                                        <Setter Property="TextElement.Foreground" Value="{StaticResource SafeBrush}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding RiskKey}" Value="Review">
+                                        <Setter Property="Background" Value="{StaticResource ReviewSoft}"/>
+                                        <Setter Property="TextElement.Foreground" Value="{StaticResource ReviewBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding RiskText}" FontSize="11.5" FontWeight="SemiBold"/>
+                    </Border>
+
+                    <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="17" FontWeight="Bold"
+                               TextAlignment="Right" VerticalAlignment="Center"/>
+
+                    <Button Grid.Column="4" Style="{StaticResource GhostBtn}" Content="📂" FontSize="15"
+                            Margin="8,0,0,0" Padding="8,4" VerticalAlignment="Center"
+                            ToolTip="Открыть в проводнике" Click="Open_Click" Tag="{Binding}"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid Margin="28,22,20,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Margin="0,0,8,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- The living obol: spins, glints, breathes. Click it. -->
+            <Grid x:Name="Coin" Width="52" Height="52" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"
+                  Cursor="Hand" Background="Transparent" MouseLeftButtonDown="Coin_Click" ToolTip="Обол для Харона">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="CoinScale" ScaleX="1" ScaleY="1"/>
+                        <TranslateTransform x:Name="CoinFloat" Y="0"/>
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <Grid.Effect>
+                    <DropShadowEffect x:Name="CoinGlow" Color="#FFB35C" BlurRadius="12" ShadowDepth="0" Opacity="0.6"/>
+                </Grid.Effect>
+                <Ellipse>
+                    <Ellipse.Fill>
+                        <RadialGradientBrush GradientOrigin="0.35,0.3" Center="0.45,0.4" RadiusX="0.65" RadiusY="0.65">
+                            <GradientStop Color="#FFEBB0" Offset="0"/>
+                            <GradientStop Color="#E8B65C" Offset="0.55"/>
+                            <GradientStop Color="#A2732B" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse Margin="2.5" Stroke="#8C6424" StrokeThickness="1.6" StrokeDashArray="0.1 2.3" StrokeDashCap="Round"/>
+                <Ellipse Margin="6" Stroke="#946A27" StrokeThickness="1.2"/>
+                <TextBlock Text="Χ" FontFamily="Palatino Linotype" FontSize="25" FontWeight="Bold"
+                           Foreground="{StaticResource GoldDarkBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                <Grid IsHitTestVisible="False">
+                    <Grid.Clip>
+                        <EllipseGeometry Center="26,26" RadiusX="25" RadiusY="25"/>
+                    </Grid.Clip>
+                    <Rectangle Width="12" Height="90" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               RenderTransformOrigin="0.5,0.5">
+                        <Rectangle.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#00FFFFFF" Offset="0"/>
+                                <GradientStop Color="#B0FFFFFF" Offset="0.5"/>
+                                <GradientStop Color="#00FFFFFF" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Rectangle.Fill>
+                        <Rectangle.RenderTransform>
+                            <TransformGroup>
+                                <RotateTransform Angle="25"/>
+                                <TranslateTransform x:Name="ShineMove" X="-60"/>
+                            </TransformGroup>
+                        </Rectangle.RenderTransform>
+                    </Rectangle>
+                </Grid>
+            </Grid>
+
+            <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Charon" FontFamily="Palatino Linotype" FontSize="30" FontWeight="Bold"/>
+                    <TextBlock Text="ΧΑΡΩΝ" FontFamily="Palatino Linotype" FontSize="13" Foreground="{StaticResource GoldBrush}"
+                               VerticalAlignment="Bottom" Margin="10,0,0,7"/>
+                </StackPanel>
+                <TextBlock Text="Переправит мусор через Стикс. Билет в один конец."
+                           Foreground="{StaticResource MutedBrush}"/>
+            </StackPanel>
+
+            <Border Grid.Column="2" Background="{StaticResource PanelBrush}" CornerRadius="11" Padding="3"
+                    VerticalAlignment="Center" Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="NavClean" Style="{StaticResource Seg}" GroupName="nav" IsChecked="True"
+                                 Content="⛵  Переправа" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavMap" Style="{StaticResource Seg}" GroupName="nav"
+                                 Content="🗺  Карта диска" Checked="Nav_Checked"/>
+                </StackPanel>
+            </Border>
+
+            <Button x:Name="AdminPanel" Grid.Column="3" Style="{StaticResource Btn}" Content="🛡  От админа" Padding="12,7"
+                    VerticalAlignment="Center" Click="Admin_Click"
+                    ToolTip="Без прав админа часть системного мусора недоступна, а карта диска строится медленнее (без MFT)"/>
+        </Grid>
+
+        <local:MapView x:Name="MapPage" Grid.Row="1" Visibility="Collapsed"/>
+
+        <Grid x:Name="CleanPage" Grid.Row="1">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Disk card -->
+        <Border Background="{StaticResource PanelBrush}" CornerRadius="14" Padding="22,18" Margin="0,20,10,6">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel>
+                    <TextBlock x:Name="DiskTitle" Text="Диск C:" Foreground="{StaticResource MutedBrush}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <TextBlock x:Name="FreeText" Text="…" FontSize="30" FontWeight="Bold" Foreground="{StaticResource StyxBrush}"/>
+                        <TextBlock Text="свободно" Foreground="{StaticResource MutedBrush}" FontSize="14"
+                                   VerticalAlignment="Bottom" Margin="8,0,0,7"/>
+                    </StackPanel>
+                    <TextBlock x:Name="DiskDetail" Foreground="{StaticResource MutedBrush}"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Right">
+                    <TextBlock Text="после переправы" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                    <TextBlock x:Name="AfterText" Text="—" FontSize="22" FontWeight="Bold"
+                               Foreground="{StaticResource GoldBrush}" HorizontalAlignment="Right"/>
+                </StackPanel>
+
+                <ProgressBar x:Name="DiskBar" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Bar}"
+                             Height="10" Margin="0,16,0,0" Maximum="100"/>
+            </Grid>
+        </Border>
+
+        <!-- List -->
+        <Grid Grid.Row="1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="TargetsList" ItemTemplate="{StaticResource RowTemplate}" Margin="0,0,0,8">
+                    <ItemsControl.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource GoldBrush}"
+                                               FontSize="11.5" FontWeight="Bold" Margin="4,18,0,9"/>
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ItemsControl.GroupStyle>
+                </ItemsControl>
+            </ScrollViewer>
+            <TextBlock x:Name="EmptyText" Text="Харон осматривает берег…" FontSize="16"
+                       Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+
+        <!-- The Styx: pixel Charon at work -->
+        <Border Grid.Row="2" Background="{StaticResource PanelBrush}" CornerRadius="12" Margin="0,4,10,12" ClipToBounds="True">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="75"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="PhraseText" FontFamily="Palatino Linotype" FontStyle="Italic" FontSize="15"
+                           Foreground="{StaticResource EmberBrush}" HorizontalAlignment="Center" Margin="0,8,0,0"
+                           Text="Харон ждёт у причала."/>
+                <local:FerryScene x:Name="Ferry" Grid.Row="1"/>
+            </Grid>
+        </Border>
+
+        <!-- Bottom bar -->
+        <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,14,10,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectedText" Text="Выбрано: 0 Б" FontSize="16" FontWeight="Bold"/>
+                    <TextBlock x:Name="StatusText" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    <ProgressBar x:Name="WorkBar" Style="{StaticResource Bar}" Height="4" Margin="0,8,24,0"
+                                 Visibility="Hidden" Foreground="{StaticResource GoldBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="SafeButton" Style="{StaticResource GhostBtn}" Content="Только безопасное" Click="SelectSafe_Click"/>
+                    <Button x:Name="NoneButton" Style="{StaticResource GhostBtn}" Content="Снять всё" Click="SelectNone_Click" Margin="0,0,10,0"/>
+                    <Button x:Name="ScanButton" Style="{StaticResource Btn}" Content="↻  Пересканировать" Click="Rescan_Click" Margin="0,0,10,0"/>
+                    <Button x:Name="CleanButton" Style="{StaticResource PrimaryBtn}" Content="Переправить ⛵" Click="Clean_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        </Grid>
+    </Grid>
+</Window>

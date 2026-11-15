@@ -1,0 +1,19 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+dist/
+publish/
+*.binlog
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# OS junk (Charon would ferry it anyway)
+Thumbs.db
+desktop.ini
+.DS_Store
