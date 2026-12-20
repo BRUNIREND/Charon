@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 
 namespace Charon.Core;
@@ -15,6 +16,14 @@ public static class FileOps
         RecurseSubdirectories = true,
         IgnoreInaccessible = true,
         AttributesToSkip = FileAttributes.ReparsePoint, // include hidden/system, skip links
+        ReturnSpecialDirectories = false,
+    };
+
+    /// <summary>Same rules as <see cref="Deep"/>, one level at a time.</summary>
+    static readonly EnumerationOptions Flat = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
         ReturnSpecialDirectories = false,
     };
 
@@ -47,6 +56,8 @@ public static class FileOps
     {
         try
         {
+            // "C:" without a slash means "current folder on C:", not the drive root
+            if (!Path.IsPathFullyQualified(path)) return false;
             var n = Norm(path);
             return n.Length > 3 && !Protected.Contains(n);
         }
@@ -70,7 +81,7 @@ public static class FileOps
         try { full = Norm(path); }
         catch { reason = "странный путь"; return false; }
 
-        if (!Guard(full)) { reason = "стандартная папка Windows"; return false; }
+        if (!Guard(path)) { reason = "стандартная папка Windows"; return false; }
 
         var root = Path.GetPathRoot(full) ?? "";
         var name = Path.GetFileName(full);
@@ -108,6 +119,18 @@ public static class FileOps
         return true;
     }
 
+    /// <summary>True if the paths are the same or one lies inside the other.</summary>
+    public static bool Overlaps(string a, string b)
+    {
+        try
+        {
+            a = Norm(a) + "\\";
+            b = Norm(b) + "\\";
+            return a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     static bool Old(FileInfo fi, TimeSpan minAge) =>
         minAge <= TimeSpan.Zero || DateTime.UtcNow - fi.LastWriteTimeUtc >= minAge;
 
@@ -124,16 +147,19 @@ public static class FileOps
             }
             if (!Directory.Exists(path) || IsReparse(path)) return (0, 0);
 
-            foreach (var fi in new DirectoryInfo(path).EnumerateFiles("*", Deep))
+            var now = DateTimeOffset.UtcNow;
+            var found = new FileSystemEnumerable<long>(path, (ref FileSystemEntry e) => e.Length, Deep)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry e) =>
+                    !e.IsDirectory && (minAge <= TimeSpan.Zero || now - e.LastWriteTimeUtc >= minAge),
+                // Checked per folder: Windows Update cache has long runs of folders without a single file.
+                ShouldRecursePredicate = (ref FileSystemEntry e) => { ct.ThrowIfCancellationRequested(); return true; },
+            };
+            foreach (var length in found)
             {
                 ct.ThrowIfCancellationRequested();
-                try
-                {
-                    if (!Old(fi, minAge)) continue;
-                    bytes += fi.Length;
-                    files++;
-                }
-                catch { }
+                bytes += length;
+                files++;
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -141,55 +167,60 @@ public static class FileOps
         return (bytes, files);
     }
 
+    /// <summary>
+    /// Deletes for good and returns bytes freed. Folders and files are processed in parallel:
+    /// NTFS spends most of the time per file, so one thread is several times slower.
+    /// </summary>
     public static long Delete(string path, TimeSpan minAge, bool keepRoot, CancellationToken ct)
     {
-        long freed = 0;
         if (!Guard(path)) return 0;
+        long freed = 0;
+        var parallel = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Environment.ProcessorCount };
+
+        bool DeleteFile(FileInfo fi)
+        {
+            try
+            {
+                if (!Old(fi, minAge)) return false;
+                long len = fi.Length;
+                if (!TryDeleteFile(fi)) return false;
+                Interlocked.Add(ref freed, len);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Returns true if the folder is gone. Links are never enumerated, so they stay and keep their folder alive.
+        bool DeleteFolder(DirectoryInfo dir, bool removeSelf)
+        {
+            ct.ThrowIfCancellationRequested();
+            var files = new List<FileInfo>();
+            var folders = new List<DirectoryInfo>();
+            try
+            {
+                foreach (var e in dir.EnumerateFileSystemInfos("*", Flat))
+                {
+                    if (e is DirectoryInfo d) folders.Add(d);
+                    else if (e is FileInfo f) files.Add(f);
+                }
+            }
+            catch { return false; }
+
+            int left = 0;
+            Parallel.ForEach(folders, parallel, d => { if (!DeleteFolder(d, true)) Interlocked.Increment(ref left); });
+            Parallel.ForEach(files, parallel, f => { if (!DeleteFile(f)) Interlocked.Increment(ref left); });
+            if (!removeSelf || left > 0) return false;
+
+            try { dir.Delete(false); return true; } // non-recursive: fails if anything is still inside
+            catch { return false; }
+        }
+
         try
         {
-            if (File.Exists(path))
-            {
-                var fi = new FileInfo(path);
-                if (Old(fi, minAge))
-                {
-                    long len = fi.Length;
-                    if (TryDeleteFile(fi)) freed += len;
-                }
-                return freed;
-            }
-            if (!Directory.Exists(path) || IsReparse(path)) return 0;
-
-            var root = new DirectoryInfo(path);
-            foreach (var fi in root.EnumerateFiles("*", Deep))
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    if (!Old(fi, minAge)) continue;
-                    long len = fi.Length;
-                    if (TryDeleteFile(fi)) freed += len;
-                }
-                catch { }
-            }
-
-            // Remove now-empty subfolders, deepest first. Links were never enumerated, so they stay.
-            var dirs = root.EnumerateDirectories("*", Deep)
-                .Select(d => d.FullName)
-                .OrderByDescending(d => d.Length)
-                .ToList();
-            foreach (var d in dirs)
-            {
-                try { if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d, false); }
-                catch { }
-            }
-
-            if (!keepRoot)
-            {
-                try { if (!Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path, false); }
-                catch { }
-            }
+            if (File.Exists(path)) DeleteFile(new FileInfo(path));
+            else if (Directory.Exists(path) && !IsReparse(path)) DeleteFolder(new DirectoryInfo(path), !keepRoot);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (Exception) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
         catch { }
         return freed;
     }

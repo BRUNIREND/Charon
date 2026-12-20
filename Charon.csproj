@@ -15,6 +15,11 @@
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
 
+  <!-- The tests live in a subfolder and must not be compiled into the app -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Charon.Tests/**</DefaultItemExcludes>
+  </PropertyGroup>
+
   <ItemGroup>
     <Resource Include="charon.ico" />
   </ItemGroup>

@@ -61,8 +61,9 @@ public static class Asphodel
         return b;
     }
 
-    /// <summary>Moves a file or folder into the batch. Returns bytes moved, 0 if nothing there, -1 if it could not be moved.</summary>
-    public static long Bury(AsphodelBatch b, string path)
+    /// <summary>Moves a file or folder into the batch. Returns bytes moved, 0 if nothing there, -1 if it could not be moved.
+    /// <paramref name="knownBytes"/> skips measuring: then the move is a plain rename, instant for any size.</summary>
+    public static long Bury(AsphodelBatch b, string path, long? knownBytes = null)
     {
         if (!FileOps.Guard(path)) return -1;
         try
@@ -72,7 +73,7 @@ public static class Asphodel
             if (!isDir && !File.Exists(full)) return 0;
             if (FileOps.IsReparse(full)) return -1;
 
-            long bytes = FileOps.Measure(full, TimeSpan.Zero, CancellationToken.None).bytes;
+            long bytes = knownBytes ?? FileOps.Measure(full, TimeSpan.Zero, CancellationToken.None).bytes;
             string stored;
             lock (Gate) stored = $"{b.Entries.Count:D4}_{Path.GetFileName(full)}";
             var dest = Path.Combine(b.Dir, stored);
