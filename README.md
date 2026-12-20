@@ -57,6 +57,7 @@ Charon — чистильщик диска под Windows, который зна
 ```bat
 run.cmd          :: собрать и запустить
 build-exe.cmd    :: один файл dist\Charon.exe
+dotnet test Charon.Tests
 ```
 
 Для MFT-режима и системного мусора нажми в приложении **От админа**.

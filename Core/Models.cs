@@ -15,6 +15,8 @@ public sealed class CleanTarget : INotifyPropertyChanged
     public string? Hint { get; init; }
     public Risk Risk { get; init; } = Risk.Safe;
     public List<string> Paths { get; init; } = new();
+    /// <summary>Size of each path as of the last scan, so a trip to the meadows need not measure again.</summary>
+    public Dictionary<string, long> PathBytes { get; } = new();
     /// <summary>Only files older than this are touched.</summary>
     public TimeSpan MinAge { get; init; } = TimeSpan.Zero;
     /// <summary>true: empty the folder but keep it. false: remove the folder itself too.</summary>
