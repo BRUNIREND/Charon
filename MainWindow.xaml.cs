@@ -18,7 +18,13 @@ public partial class MainWindow : Window
 {
     readonly ObservableCollection<CleanTarget> _items = new();
     readonly bool _admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-    bool _busy;
+    bool _busy;      // ferrying: nothing else may be touched
+    bool _scanning;  // measuring: the list is live, found items can already be ferried
+    bool Working => _busy || _scanning;
+    bool _autoCheck = true; // "select none" during a scan also covers items that are yet to appear
+    readonly List<CleanTarget> _pending = new(); // not measured yet
+    CancellationTokenSource _scanCts = new();
+    Task _scan = Task.CompletedTask;
     readonly List<string> _manual = new();
     readonly PhraseTicker _phrases;
     readonly Storyboard _coin;
@@ -31,7 +37,7 @@ public partial class MainWindow : Window
         _phrases = new PhraseTicker(PhraseText);
         _coin = (Storyboard)FindResource("CoinLife");
         _coin.Begin(this, true);
-        _coinCalm.Tick += (_, _) => { _coinCalm.Stop(); _coin.SetSpeedRatio(this, _busy ? 2.2 : 1); };
+        _coinCalm.Tick += (_, _) => { _coinCalm.Stop(); _coin.SetSpeedRatio(this, Working ? 2.2 : 1); };
 
         var view = CollectionViewSource.GetDefaultView(_items);
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(CleanTarget.Group)));
@@ -50,89 +56,159 @@ public partial class MainWindow : Window
             UpdateDisk();
             await Task.Run(Asphodel.PurgeExpired); // what waited 7 days goes to Lethe
             await AsphodelPage.ReloadAsync();
-            await ScanAsync();
+            await StartScan(FullScanAsync);
         };
     }
 
     // ---------------- Scan ----------------
 
-    async Task ScanAsync(string? finalPhrase = null)
+    /// <summary>Only one scan runs at a time; <see cref="StopScanAsync"/> ends it early.</summary>
+    Task StartScan(Func<CancellationToken, Task> scan)
     {
-        if (_busy) return;
-        SetBusy(true, "Харон осматривает берег…");
-        Ferry.Mode = FerryMode.Searching;
-        _phrases.Start(Flavor.Search);
-        _items.Clear();
-        EmptyText.Text = "Харон осматривает берег…";
-        EmptyText.Visibility = Visibility.Visible;
+        _scanCts = new CancellationTokenSource();
+        return _scan = Run(_scanCts.Token);
 
-        try
+        async Task Run(CancellationToken ct)
         {
-            var targets = await Task.Run(() => Catalog.Build(_admin));
-            _manual.RemoveAll(p => !Directory.Exists(p) && !File.Exists(p));
-            targets.InsertRange(0, _manual.Select(Catalog.Manual));
-
-            WorkBar.IsIndeterminate = false;
-            WorkBar.Maximum = Math.Max(1, targets.Count);
-            WorkBar.Value = 0;
-            int done = 0;
-
-            using var gate = new SemaphoreSlim(4);
-            var jobs = targets.Select(async t =>
+            _scanning = true;
+            UpdateState();
+            try { await scan(ct); }
+            catch (OperationCanceledException) { }
+            finally
             {
-                await gate.WaitAsync();
-                try
-                {
-                    var (bytes, files) = await Task.Run(() => MeasureTarget(t));
-                    t.Bytes = bytes;
-                    t.Files = files;
-                }
-                finally
-                {
-                    gate.Release();
-                    done++;
-                    WorkBar.Value = done;
-                    StatusText.Text = $"Проверено {done} из {targets.Count}: {t.Title}";
-                }
-            }).ToList();
-            await Task.WhenAll(jobs);
-
-            foreach (var t in targets
-                         .Where(t => t.Bytes > 0)
-                         .OrderBy(t => Catalog.GroupOrder(t.Group))
-                         .ThenByDescending(t => t.Bytes))
-            {
-                t.IsChecked = t.DefaultChecked && t.CanClean;
-                t.CheckedChanged += (_, _) => UpdateSelected();
-                _items.Add(t);
+                _scanning = false;
+                UpdateState();
             }
-
-            long cleanable = _items.Where(i => i.CanClean).Sum(i => i.Bytes);
-            EmptyText.Text = "Берег чист. Харону нечего везти.";
-            EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            StatusText.Text = $"Можно переправить до {Format.Size(cleanable)}. Зелёное — без последствий, жёлтое — посмотри глазами.";
-        }
-        finally
-        {
-            SetBusy(false);
-            UpdateSelected();
-            Ferry.Mode = FerryMode.Idle;
-            _phrases.Stop(finalPhrase ?? Flavor.Pick(Flavor.Idle));
         }
     }
 
-    static (long bytes, int files) MeasureTarget(CleanTarget t)
+    /// <summary>Whatever was not measured yet stays in <see cref="_pending"/>.</summary>
+    async Task StopScanAsync()
+    {
+        _scanCts.Cancel();
+        await _scan;
+    }
+
+    async Task FullScanAsync(CancellationToken ct)
+    {
+        StatusText.Text = EmptyText.Text = "Харон осматривает берег…";
+        EmptyText.Visibility = Visibility.Visible;
+        WorkBar.IsIndeterminate = true;
+        Ferry.Mode = FerryMode.Searching;
+        _phrases.Start(Flavor.Search);
+        _items.Clear();
+        _pending.Clear();
+        _autoCheck = true;
+        try
+        {
+            _pending.AddRange(await Task.Run(() => Catalog.Build(_admin)));
+            _manual.RemoveAll(p => !Directory.Exists(p) && !File.Exists(p));
+            AddMissingManual();
+            await MeasurePendingAsync(ct);
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                Ferry.Mode = FerryMode.Idle;
+                _phrases.Stop(Flavor.Pick(Flavor.Idle));
+            }
+        }
+    }
+
+    /// <summary>Measures <see cref="_pending"/> and shows every item as soon as it is ready.</summary>
+    async Task MeasurePendingAsync(CancellationToken ct)
+    {
+        var targets = _pending.ToList();
+        WorkBar.IsIndeterminate = false;
+        WorkBar.Maximum = Math.Max(1, targets.Count);
+        WorkBar.Value = 0;
+        int done = 0;
+
+        using var gate = new SemaphoreSlim(4);
+        await Task.WhenAll(targets.Select(async t =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                var (bytes, files) = await Task.Run(() => MeasureTarget(t, ct), ct);
+                ct.ThrowIfCancellationRequested();
+                t.Bytes = bytes;
+                t.Files = files;
+                _pending.Remove(t);
+                Place(t);
+                WorkBar.Value = ++done;
+                StatusText.Text = $"Проверено {done} из {targets.Count} · готовое можно переправлять";
+            }
+            finally { gate.Release(); }
+        }));
+
+        long cleanable = _items.Where(i => i.CanClean).Sum(i => i.Bytes);
+        EmptyText.Text = "Берег чист. Харону нечего везти.";
+        EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StatusText.Text = $"Можно переправить до {Format.Size(cleanable)}. Зелёное — без последствий, жёлтое — посмотри глазами.";
+    }
+
+    /// <summary>Puts a measured item where it belongs: by group, then by size. Empty ones are not shown.</summary>
+    void Place(CleanTarget t)
+    {
+        if (_items.Contains(t))
+        {
+            if (t.Bytes == 0) _items.Remove(t);
+            UpdateSelected();
+            return;
+        }
+        if (t.Bytes == 0) return;
+
+        t.IsChecked = _autoCheck && t.DefaultChecked && t.CanClean;
+        t.CheckedChanged += (_, _) => UpdateSelected();
+        int order = Catalog.GroupOrder(t.Group), at = 0;
+        while (at < _items.Count)
+        {
+            int other = Catalog.GroupOrder(_items[at].Group);
+            if (other > order || (other == order && _items[at].Bytes < t.Bytes)) break;
+            at++;
+        }
+        _items.Insert(at, t);
+        EmptyText.Visibility = Visibility.Collapsed;
+        UpdateSelected();
+    }
+
+    static (long bytes, int files) MeasureTarget(CleanTarget t, CancellationToken ct)
     {
         if (t.IsRecycleBin) return FileOps.QueryRecycleBin();
         long b = 0;
         int n = 0;
         foreach (var p in t.Paths)
         {
-            var (pb, pn) = FileOps.Measure(p, t.MinAge, CancellationToken.None);
+            var (pb, pn) = FileOps.Measure(p, t.MinAge, ct);
+            t.PathBytes[p] = pb;
             b += pb;
             n += pn;
         }
         return (b, n);
+    }
+
+    /// <summary>Queues what came from the map and is neither shown nor waiting yet.</summary>
+    void AddMissingManual()
+    {
+        var known = _items.Concat(_pending).Where(t => t.Group == Catalog.FromMap).SelectMany(t => t.Paths)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _pending.InsertRange(0, _manual.Where(p => !known.Contains(p)).Select(Catalog.Manual));
+    }
+
+    /// <summary>After a trip only the ferried items and those sharing folders with them can have changed.</summary>
+    void QueueChanged(List<CleanTarget> ferried)
+    {
+        var paths = ferried.SelectMany(t => t.Paths).ToList();
+        foreach (var t in _items.Where(t => !_pending.Contains(t)).ToList())
+        {
+            bool own = ferried.Contains(t);
+            if (own) t.IsChecked = t.DefaultChecked && t.CanClean;
+            if (own || t.Paths.Any(p => paths.Any(q => FileOps.Overlaps(p, q)))) _pending.Add(t);
+        }
+        _manual.RemoveAll(p => !Directory.Exists(p) && !File.Exists(p));
+        AddMissingManual();
     }
 
     // ---------------- Clean ----------------
@@ -165,7 +241,10 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, msg, "Переправа через Стикс", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
-        SetBusy(true, "Переправляю…");
+        _busy = true;
+        UpdateState();
+        await StopScanAsync();
+        StatusText.Text = "Переправляю…";
         Ferry.Cargo = selected.Count;
         Ferry.Mode = FerryMode.Ferrying;
         _phrases.Start(Flavor.Ferry);
@@ -191,7 +270,7 @@ public partial class MainWindow : Window
                     if (toMeadow && Asphodel.SameVolume(p))
                     {
                         batch ??= Asphodel.BeginBatch($"Переправа {DateTime.Now:dd.MM HH:mm}");
-                        long r = Asphodel.Bury(batch, p);
+                        long r = Asphodel.Bury(batch, p, t.PathBytes.TryGetValue(p, out var known) ? known : null);
                         if (r > 0) buried += r;
                         else if (r < 0) stuck++;
                     }
@@ -202,13 +281,7 @@ public partial class MainWindow : Window
             Ferry.Cargo = selected.Count - i;
         }
 
-        // let Charon finish at least one crossing — he has a reputation to keep
-        var minTrip = TimeSpan.FromSeconds(4.5);
-        if (trip.Elapsed < minTrip) await Task.Delay(minTrip - trip.Elapsed);
-
         long freed = Math.Max(0, FreeBytes() - before);
-        SetBusy(false);
-        Ferry.Mode = FerryMode.Idle;
         var summary = buried > 0
             ? $"Харон увёз {Format.Size(freed)} в Лету, ещё {Format.Size(buried)} ждут на Асфоделевых лугах."
             : $"Переправа завершена. Харон увёз {Format.Size(freed)}.";
@@ -220,8 +293,20 @@ public partial class MainWindow : Window
         if (buried > 0) report += $"\nНа Асфоделевых лугах: {Format.Size(buried)} — вкладка «Луга», 7 дней можно вернуть.";
         if (stuck > 0) report += $"\n\nНе удалось увезти на луга: {stuck} (заняты программой) — они остались на месте.";
         report += "\n\nФайлы, занятые открытыми программами, остаются на берегу — закрой программу и запусти ещё раз.";
+        QueueChanged(selected);
+        _busy = false; // together with the next line: nothing may start in between
+        var refresh = StartScan(MeasurePendingAsync); // goes on behind the report
+        FinishCrossing(trip.Elapsed);
         MessageBox.Show(this, report, "Charon", MessageBoxButton.OK, MessageBoxImage.Information);
-        await ScanAsync(summary);
+        await refresh;
+    }
+
+    /// <summary>Charon finishes at least one crossing — he has a reputation to keep. Nobody waits for him.</summary>
+    async void FinishCrossing(TimeSpan elapsed)
+    {
+        var rest = TimeSpan.FromSeconds(4.5) - elapsed;
+        if (rest > TimeSpan.Zero) await Task.Delay(rest);
+        if (!_busy && Ferry.Mode == FerryMode.Ferrying) Ferry.Mode = FerryMode.Idle;
     }
 
     /// <summary>The disk map hands something to Charon.</summary>
@@ -230,28 +315,23 @@ public partial class MainWindow : Window
         var path = node.FullPath;
         if (_manual.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
         _manual.Add(path);
-        if (_busy) return; // will be picked up by the next scan
+        if (_busy) return; // will be picked up right after the trip
 
         var t = Catalog.Manual(path);
         t.Bytes = node.Size;
+        Place(t);
         t.IsChecked = true;
-        t.CheckedChanged += (_, _) => UpdateSelected();
-        _items.Insert(0, t);
-        EmptyText.Visibility = Visibility.Collapsed;
-        UpdateSelected();
         _phrases.Show($"Харон принял груз: {Path.GetFileName(path.TrimEnd('\\'))}");
     }
 
     // ---------------- UI helpers ----------------
 
-    void SetBusy(bool busy, string? status = null)
+    void UpdateState()
     {
-        _busy = busy;
-        ScanButton.IsEnabled = SafeButton.IsEnabled = NoneButton.IsEnabled = !busy;
-        TargetsList.IsEnabled = !busy;
-        WorkBar.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
-        if (status != null) StatusText.Text = status;
-        _coin.SetSpeedRatio(this, busy ? 2.2 : 1);
+        ScanButton.IsEnabled = !Working;
+        SafeButton.IsEnabled = NoneButton.IsEnabled = TargetsList.IsEnabled = !_busy;
+        WorkBar.Visibility = Working ? Visibility.Visible : Visibility.Hidden;
+        _coin.SetSpeedRatio(this, Working ? 2.2 : 1);
         UpdateSelected();
     }
 
@@ -292,7 +372,7 @@ public partial class MainWindow : Window
         _coin.SetSpeedRatio(this, 5);
         _coinCalm.Stop();
         _coinCalm.Start();
-        if (!_busy) _phrases.Show(Flavor.Pick(Flavor.Coin));
+        if (!Working) _phrases.Show(Flavor.Pick(Flavor.Coin));
     }
 
     async void Nav_Checked(object sender, RoutedEventArgs e)
@@ -306,18 +386,21 @@ public partial class MainWindow : Window
 
     void SelectSafe_Click(object sender, RoutedEventArgs e)
     {
+        _autoCheck = true;
         foreach (var t in _items) t.IsChecked = t.CanClean && t.Risk == Risk.Safe;
     }
 
     void SelectNone_Click(object sender, RoutedEventArgs e)
     {
+        _autoCheck = false;
         foreach (var t in _items) t.IsChecked = false;
     }
 
     async void Rescan_Click(object sender, RoutedEventArgs e)
     {
+        if (Working) return;
         UpdateDisk();
-        await ScanAsync();
+        await StartScan(FullScanAsync);
     }
 
     void Open_Click(object sender, RoutedEventArgs e)
